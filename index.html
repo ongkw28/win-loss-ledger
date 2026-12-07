@@ -108,6 +108,14 @@ textarea{width:100%;min-height:100px;border:0;border-radius:12px;background:var(
 .kpis span{font-size:11px;color:var(--mut)}
 .day{transition:transform .1s}.day:active{transform:scale(.94)}
 .card,.list{box-shadow:0 1px 0 var(--sep)}
+body.open{overflow:hidden}
+.toast{display:flex;align-items:center;gap:12px;pointer-events:none}.toast.show{pointer-events:auto}
+.toast button{border:0;background:none;color:inherit;font-weight:700;text-decoration:underline;padding:4px;min-height:32px}
+.gx{background:var(--card2);margin:0 10px 10px;border-radius:12px;overflow:hidden}
+.gx .it{padding:10px 12px}
+.it{transition:background .15s}.it:active{background:var(--card2)}
+.hero .total{font-size:clamp(40px,13vw,56px)}
+.amtin input{width:7ch;caret-color:var(--up)}
 :focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 @media(prefers-reduced-motion:reduce){.sheet,.scrim,.toast{transition:none}}
 </style></head><body>
@@ -150,7 +158,7 @@ textarea{width:100%;min-height:100px;border:0;border-radius:12px;background:var(
   <form class="sheet" id="f" autocomplete="off" novalidate>
     <div class="grab"></div>
     <div class="sh"><button type="button" class="lnk" id="close">Cancel</button><b id="stitle">New session</b><span style="width:56px"></span></div>
-    <div class="amtin"><span>S$</span><input id="amt" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0" required aria-label="Amount"></div>
+    <div class="amtin"><span>S$</span><input id="amt" type="text" inputmode="decimal" placeholder="0" aria-label="Amount" enterkeyhint="done"></div>
     <div class="wl"><button type="button" class="w on" id="bw">Won</button><button type="button" class="l" id="bl">Lost</button></div>
     <div class="fld"><label for="game">Game</label><input id="game" placeholder="Blackjack" required></div>
     <div class="chips" id="chips"></div>
@@ -168,16 +176,18 @@ FULL=['January','February','March','April','May','June','July','August','Septemb
 const $=id=>document.getElementById(id);
 let data=[];try{data=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){}
 const now=new Date();
-let Y=now.getFullYear(),M=now.getMonth(),mode='m',view='home',sel=null,win=true,editId=null,armDel=false;
+let openG=null;let Y=now.getFullYear(),M=now.getMonth(),mode='m',view='home',sel=null,win=true,editId=null,armDel=false;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=v=>'S$'+Math.abs(v).toLocaleString('en-SG',{minimumFractionDigits:2,maximumFractionDigits:2});
 const sg=v=>(v>0?'+':v<0?'−':'')+fmt(v);
 const short=v=>{const a=Math.abs(v);return (v<0?'−':'+')+(a>=1000?(a/1000).toFixed(a>=10000?0:1)+'k':Math.round(a))};
 const c=v=>v>0?'up':v<0?'dn':'';
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+let cloud=null;
 const persist=()=>{let ok=false;try{localStorage.setItem(KEY,JSON.stringify(data));ok=true}catch(e){}
-  if(!ok)toast('Saving is blocked here, copy a backup')};
-let tt;const toast=t=>{const el=$('toast');el.textContent=t;el.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>el.classList.remove('show'),1700)};
+  if(cloud)cloud.set({entries:data,updated:Date.now()}).catch(()=>toast('Couldn’t sync, kept on this phone'));
+  else if(!ok)toast('Saving is blocked here, copy a backup')};
+let tt;const toast=(t,undo)=>{const el=$('toast');el.textContent=t;if(undo){const b=document.createElement('button');b.textContent='Undo';b.onclick=()=>{undo();el.classList.remove('show')};el.appendChild(b)}el.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>el.classList.remove('show'),undo?4500:1700)};
 const inY=y=>data.filter(e=>+e.date.slice(0,4)===y);
 const inM=(y,m)=>inY(y).filter(e=>+e.date.slice(5,7)===m+1);
 const sum=a=>a.reduce((s,e)=>s+e.amt,0);
@@ -185,7 +195,7 @@ function rows(list){
   if(!list.length)return '<div class="none">No sessions yet. Tap + to log one.</div>';
   return list.map(e=>{const d=new Date(e.date+'T00:00');return `<button class="it" data-id="${e.id}"><div class="av ${c(e.amt)}">${esc(e.game.trim()[0]||'?').toUpperCase()}</div><div class="tx"><b>${esc(e.game)}</b><small>${d.toLocaleDateString('en-SG',{weekday:'short',day:'numeric',month:'short'})}</small></div><div class="am ${c(e.amt)}">${sg(e.amt)}</div></button>`}).join('')}
 function render(){
-  $('per').textContent=mode==='m'?MN[M]+' '+Y:String(Y);
+  $('per').textContent=(mode==='m'&&view==='home')?MN[M]+' '+Y:String(Y);
   const set=mode==='m'?inM(Y,M):inY(Y);
   const t=sum(set),w=sum(set.filter(e=>e.amt>0)),l=sum(set.filter(e=>e.amt<0));
   $('lbl').textContent=mode==='m'?'Net for '+FULL[M]:'Net for '+Y;
@@ -213,13 +223,13 @@ function render(){
     const mt=MN.map((_,i)=>sum(inM(Y,i))),mx=Math.max(1,...mt.map(Math.abs));
     $('pic').innerHTML=`<div class="ch"><b>Monthly totals</b><span class="${c(t)}">${sg(t)}</span></div><div class="yr">${mt.map((v,i)=>`<button class="yc${i===M?' on':''}" data-m="${i}" aria-label="${FULL[i]} ${sg(v)}"><div class="yb">${v?`<div class="${v>0?'p':'n'}" style="height:${Math.abs(v)/mx*50}%"></div>`:''}</div><span>${MN[i][0]}</span></button>`).join('')}</div>`;
     $('lh').textContent='Months';
-    $('list').innerHTML=mt.map((v,i)=>({v,i})).filter(x=>inM(Y,x.i).length).reverse().map(({v,i})=>`<button class="it" data-mo="${i}"><div class="av">${MN[i].slice(0,3)}</div><div class="tx"><b>${FULL[i]}</b><small>${inM(Y,i).length} sessions</small></div><div class="am ${c(v)}">${sg(v)}</div></button>`).join('')||'<div class="none">Nothing logged in '+Y+'.</div>';
+    $('list').innerHTML=mt.map((v,i)=>({v,i})).filter(x=>inM(Y,x.i).length).reverse().map(({v,i})=>`<button class="it" data-mo="${i}"><div class="av">${MN[i].slice(0,3)}</div><div class="tx"><b>${FULL[i]}</b><small>${inM(Y,i).length} session${inM(Y,i).length===1?"":"s"}</small></div><div class="am ${c(v)}">${sg(v)}</div></button>`).join('')||'<div class="none">Nothing logged in '+Y+'.</div>';
   }
   const g={},n={};inY(Y).forEach(e=>{g[e.game]=(g[e.game]||0)+e.amt;n[e.game]=(n[e.game]||0)+1});
   const gt=sum(inY(Y));$('glbl').textContent='By game · '+Y;$('gtot').textContent=sg(gt);$('gtot').className='total '+c(gt);
-  $('games').innerHTML=Object.keys(g).sort((a,b)=>g[a]-g[b]).map(k=>`<div class="it"><div class="av ${c(g[k])}">${esc(k.trim()[0]||'?').toUpperCase()}</div><div class="tx"><b>${esc(k)}</b><small>${n[k]} sessions</small></div><div class="am ${c(g[k])}">${sg(g[k])}</div></div>`).join('')||'<div class="none">No games logged in '+Y+'.</div>';
+  $('games').innerHTML=Object.keys(g).sort((a,b)=>g[a]-g[b]).map(k=>`<button class="it" data-g="${esc(k)}"><div class="av ${c(g[k])}">${esc(k.trim()[0]||'?').toUpperCase()}</div><div class="tx"><b>${esc(k)}</b><small>${n[k]} session${n[k]===1?"":"s"}</small></div><div class="am ${c(g[k])}">${sg(g[k])}</div></button>${openG===k?`<div class="gx">${rows(inY(Y).filter(e=>e.game===k).sort((a,b)=>b.date.localeCompare(a.date)))}</div>`:''}`).join('')||'<div class="none">No games logged in '+Y+'.</div>';
 }
-function show(v){view=v;document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));document.querySelectorAll('.tabs .tb').forEach(b=>b.classList.toggle('on',b.dataset.v===v));$('ttl').textContent=v==='games'?'Games':v==='more'?'Backup':'Ledger';scrollTo(0,0)}
+function show(v){view=v;openG=null;render();document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));document.querySelectorAll('.tabs .tb').forEach(b=>b.classList.toggle('on',b.dataset.v===v));$('ttl').textContent=v==='games'?'Games':v==='more'?'Backup':'Ledger';scrollTo(0,0)}
 document.querySelectorAll('.tabs .tb[data-v]').forEach(b=>b.onclick=()=>show(b.dataset.v));
 $('sm').onclick=()=>{mode='m';sel=null;render()};$('sy').onclick=()=>{mode='y';sel=null;render()};
 const step=d=>{sel=null;if(mode==='y'||view!=='home')Y+=d;else{M+=d;if(M<0){M=11;Y--}if(M>11){M=0;Y++}}render()};
@@ -227,6 +237,7 @@ $('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
 $('pic').onclick=e=>{const d=e.target.closest('[data-d]'),m=e.target.closest('[data-m]');
   if(d){const v=+d.dataset.d;sel=sel===v?null:v;render()}
   if(m){M=+m.dataset.m;mode='m';sel=null;render()}};
+$('games').onclick=e=>{const it=e.target.closest('[data-id]');if(it){openSheet(data.find(x=>x.id===+it.dataset.id));return}const g=e.target.closest('[data-g]');if(g){openG=openG===g.dataset.g?null:g.dataset.g;render()}};
 $('list').onclick=e=>{const it=e.target.closest('[data-id]'),mo=e.target.closest('[data-mo]');
   if(mo){M=+mo.dataset.mo;mode='m';render();return}
   if(it)openSheet(data.find(x=>x.id===+it.dataset.id))};
@@ -246,18 +257,24 @@ function openSheet(x){
 const closeSheet=()=>{document.body.classList.remove('open');document.activeElement.blur()};
 $('addBtn').onclick=()=>openSheet(null);$('close').onclick=closeSheet;$('scrim').onclick=closeSheet;
 $('f').onsubmit=e=>{e.preventDefault();
-  const a=parseFloat($('amt').value),g=$('game').value.trim(),d=$('date').value;
-  if(!d||!g||isNaN(a)){toast('Fill in amount, game and date');return}
+  const a=Math.abs(parseFloat($('amt').value.replace(/[^0-9.]/g,''))),g=$('game').value.trim(),d=$('date').value;
+  if(!(a>0)){toast('Enter an amount');$('amt').focus();return}if(!g){toast('Enter the game');$('game').focus();return}if(!d){toast('Pick a date');return}
   const amt=Math.round((win?a:-a)*100)/100;
   if(editId)Object.assign(data.find(x=>x.id===editId),{date:d,game:g,amt});else data.push({id:Date.now(),date:d,game:g,amt});
   persist();Y=+d.slice(0,4);M=+d.slice(5,7)-1;sel=null;mode='m';
   closeSheet();show('home');render();toast(editId?'Updated':'Saved '+sg(amt))};
 $('del').onclick=()=>{if(!armDel){armDel=true;$('del').textContent='Tap again to delete';return}
-  data=data.filter(x=>x.id!==editId);persist();closeSheet();render();toast('Deleted')};
+  const gone=data.find(x=>x.id===editId);data=data.filter(x=>x.id!==editId);persist();closeSheet();render();toast('Session deleted',()=>{data.push(gone);persist();render()})};
 $('copy').onclick=async()=>{const t=JSON.stringify(data);$('bk').value=t;try{await navigator.clipboard.writeText(t);toast('Backup copied')}catch(e){$('bk').select();toast('Select all and copy')}};
 $('restore').onclick=()=>{try{const d=JSON.parse($('bk').value);if(!Array.isArray(d))throw 0;
   data=d.filter(x=>x&&/^\d{4}-\d\d-\d\d$/.test(x.date)&&x.game&&typeof x.amt==='number').map((x,i)=>({id:+x.id||Date.now()+i,date:x.date,game:String(x.game),amt:x.amt}));
   persist();render();toast('Restored '+data.length+' sessions')}catch(e){toast('That backup isn’t valid')}};
+(async()=>{try{if(!window.claude||!claude.use)return;const db=await claude.use('db'),user=await claude.use('user');if(!db||!user)return;
+  const id=await user.id();if(!id)return;const ref=db.doc('data/users/'+id+'/ledger');
+  const snap=await ref.get();const remote=snap&&(snap.data?snap.data():snap);const list=remote&&Array.isArray(remote.entries)?remote.entries:[];
+  const ids=new Set(list.map(x=>x.id));const merged=list.concat(data.filter(x=>!ids.has(x.id)));
+  cloud=ref;data=merged;try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){}
+  if(merged.length!==list.length)persist();render()}catch(e){}})();
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet()});
 render();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
